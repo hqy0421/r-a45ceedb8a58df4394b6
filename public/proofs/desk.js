@@ -2,10 +2,13 @@ import {readBoard} from "../model/board.js";
 import {recipes} from "../materials/recipes.js";
 import {compareCSV} from "../output/run-sheet.js";
 import {FALLBACK_SAMPLE, nameFor, takeBoard} from "../workspace/proof-preferences.js";
+import {
+  INCOMING_KEY, clearIncoming, readDeskBoard, readIncoming, saveDeskBoard, stashIncoming,
+} from "../workspace/proof-inbox.js";
 import {restoreBoard} from "../workspace/session.js";
 import {RunDesk} from "../workspace/run-desk.js";
 import {ArchiveView} from "./archive.js";
-import {download, id} from "./components.js";
+import {dateTime, download, id} from "./components.js";
 import {comparison, Mixer} from "./mixer.js";
 import {Presets} from "./presets.js";
 import {VariationView} from "./variation.js";
@@ -18,6 +21,7 @@ const panels = [...document.querySelectorAll("[data-pane]")];
 const buttons = [...id("tabs").querySelectorAll("[data-view]")];
 let board;
 let ahead = 0;
+let pendingMemory = null;
 
 function notify(value, fail = false) {
   const output = id("status");
@@ -67,7 +71,65 @@ function install(next) {
   const width = Number((board.width * board.pitchMm).toFixed(2));
   const height = Number((board.height * board.pitchMm).toFixed(2));
   id("current-board").textContent = `${board.title} · ${width} × ${height} mm`;
+  try {
+    saveDeskBoard(localStorage, next);
+  } catch {
+    notify("本机无法保存试刷台当前稿件，刷新后可能恢复不了。", true);
+  }
   render();
+}
+
+function sweepIncoming() {
+  try {
+    clearIncoming(localStorage);
+  } catch {
+    // A blocked store keeps the record; adopting the same draft again is harmless.
+  }
+  pendingMemory = null;
+}
+
+function drawIncoming() {
+  let pending = pendingMemory;
+  try {
+    pending = readIncoming(localStorage) ?? pendingMemory;
+  } catch {
+    sweepIncoming();
+    notify("待接收稿的记录无法读取，已移除；当前纸样不受影响。", true);
+  }
+  id("incoming").hidden = !pending;
+  if (pending) {
+    id("incoming-note").textContent =
+      `《${pending.board.title}》 · ${pending.board.width} × ${pending.board.height} 格 · ${dateTime(pending.received)}收到`;
+  }
+  return pending;
+}
+
+function receiveIncoming() {
+  let delivered;
+  try {
+    delivered = takeBoard(sessionStorage);
+  } catch (error) {
+    notify("画版转来的稿件无法打开，已保留当前工作。" + error.message, true);
+    return;
+  }
+  if (!delivered) return;
+  let previous = null;
+  try {
+    previous = readIncoming(localStorage);
+  } catch {
+    sweepIncoming();
+  }
+  try {
+    stashIncoming(localStorage, delivered);
+    pendingMemory = null;
+  } catch {
+    pendingMemory = {received: new Date().toISOString(), board: delivered};
+    notify(`画版转来新稿《${delivered.title}》，但本机无法记下待接收稿；刷新前可在此页采用或拒收。`, true);
+    return;
+  }
+  notify(previous
+    ? `画版转来新稿《${delivered.title}》，已替换待接收的《${previous.board.title}》；确认前继续当前纸样。`
+    : `画版转来新稿《${delivered.title}》，已记为待接收稿；确认前继续当前纸样。`);
 }
 
 async function sample(key) {
@@ -116,21 +178,53 @@ async function loadDraft(event) {
 async function start() {
   current("mix");
   archive.draw();
+  receiveIncoming();
+  drawIncoming();
   const token = ++ahead;
   try {
-    let incoming = takeBoard(sessionStorage);
-    if (!incoming) {
+    let initial = null;
+    try {
+      initial = readDeskBoard(localStorage);
+    } catch {
+      notify("试刷台存档无法读取，已改用其他来源的稿件。", true);
+    }
+    if (!initial) {
       const example = await sample(FALLBACK_SAMPLE);
-      incoming = restoreBoard(localStorage, example).board;
+      initial = restoreBoard(localStorage, example).board;
     }
     if (token === ahead) {
-      install(incoming);
+      install(initial);
       if (archive.state.warning) notify(archive.state.warning, true);
     }
   } catch (error) {
     if (token === ahead) notify("无法读取原稿。" + error.message, true);
   }
 }
+
+id("adopt-incoming").addEventListener("click", () => {
+  const pending = drawIncoming();
+  if (!pending) {
+    notify("这份来稿已处理过，不会重复建立存档。");
+    return;
+  }
+  sweepIncoming();
+  install(pending.board);
+  drawIncoming();
+  notify(`已采用来稿《${pending.board.title}》，试刷台存档已更新；编辑器里的原稿保持不变。`);
+});
+
+id("reject-incoming").addEventListener("click", () => {
+  const pending = drawIncoming();
+  sweepIncoming();
+  drawIncoming();
+  notify(pending
+    ? `已拒收来稿《${pending.board.title}》，继续当前纸样。`
+    : "没有待接收的来稿。");
+});
+
+addEventListener("storage", event => {
+  if (event.key === INCOMING_KEY) drawIncoming();
+});
 
 sourceSelect.addEventListener("submit", chooseSample);
 openFile.addEventListener("submit", loadDraft);

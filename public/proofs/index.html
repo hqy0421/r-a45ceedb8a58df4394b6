@@ -17,6 +17,16 @@
   </header>
   <main class="shell">
     <p id="status" role="status"></p>
+    <section class="surface incoming" id="incoming" hidden aria-labelledby="incoming-title">
+      <div class="heading">
+        <h2 id="incoming-title">待接收的画版来稿</h2>
+        <p id="incoming-note" class="subtle"></p>
+      </div>
+      <div class="bar">
+        <button type="button" class="primary" id="adopt-incoming">采用这份来稿</button>
+        <button type="button" id="reject-incoming">拒收，继续当前纸样</button>
+      </div>
+    </section>
     <section class="surface" aria-labelledby="source-title">
       <div class="heading">
         <h1 id="source-title">打开纸样</h1>

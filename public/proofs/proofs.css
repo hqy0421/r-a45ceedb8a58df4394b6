@@ -66,6 +66,10 @@ a {
   color: var(--failure);
   font-weight: 680;
 }
+.incoming {
+  background: #fdf6e7;
+  border-color: #a36d20;
+}
 .surface {
   background: var(--paper);
   border: 1px solid var(--border);
